@@ -219,7 +219,7 @@ select{font:inherit;padding:10px;border:1px solid var(--line);border-radius:10px
 .cm .x{background:none;border:0;color:var(--sub);cursor:pointer;margin-left:6px}
 .cform{display:flex;gap:8px;padding:6px 4px 0}
 .cform input{margin:0;padding:9px 12px;border-radius:999px;font-size:15px}
-.cform .send{background:none;border:0;color:var(--accent);font-weight:700;cursor:pointer}
+.cform .send{white-space:nowrap;flex:none;background:none;border:0;color:var(--accent);font-weight:700;cursor:pointer}
 
 /* fab */
 .fab{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(18px + env(safe-area-inset-bottom));z-index:20;width:72px;height:72px;border-radius:50%;border:4px solid var(--card);background:var(--accent);color:var(--on-accent);font-size:30px;box-shadow:0 6px 18px var(--acc-shadow);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;line-height:0}
@@ -341,10 +341,37 @@ html[data-ui=new] .navbar{display:flex;position:fixed;left:12px;right:12px;botto
 .navbar .make{flex:none;flex-direction:row;gap:6px;height:52px;padding:0 14px;border-radius:26px;background:var(--accent);color:var(--on-accent);font-size:14px}
 .navbar svg{display:block}
 html[data-ui=new] .fab{bottom:calc(24px + env(safe-area-inset-bottom))}
+
+/* 新フィード（2列のポラロイド → 押すと開く） */
+.pgrid{display:none}
+html[data-ui=new] .pgrid{display:flex;gap:14px;align-items:flex-start}
+html[data-ui=new] .pgrid .pcol{flex:1;min-width:0;display:flex;flex-direction:column;gap:16px}
+html[data-ui=new] .pgrid .pcol+.pcol{margin-top:28px}
+.ptile{display:block;width:100%;padding:8px 8px 0;border:0;text-align:left;cursor:pointer;color:#4a4038;border-radius:6px;box-shadow:0 6px 18px rgba(90,60,30,.16),0 1px 3px rgba(90,60,30,.12);transition:transform .4s var(--spring)}
+.ptile:active{transform:scale(.95)!important;transition-duration:.1s}
+.ptile .media{aspect-ratio:1/1;border-radius:3px}
+.ptile .media video{pointer-events:none}
+.ptile .vplay{position:absolute;right:8px;bottom:8px;width:28px;height:28px;border-radius:14px;background:rgba(0,0,0,.5);color:#fff;display:flex;align-items:center;justify-content:center}
+.ptile .tcap{padding:8px 2px 4px;font-size:13px;font-weight:500;line-height:1.4;word-break:break-word}
+.ptile .tmeta{padding:0 2px 8px;font-size:12px;opacity:.7;display:flex;gap:10px;min-height:20px}
+.ptile.f-black{color:#f3ece4}
+.ptile.f-black .tcap{color:#f3ece4}
+.pcol .ptile:nth-child(odd){transform:rotate(-1.4deg)}
+.pcol .ptile:nth-child(even){transform:rotate(1.2deg)}
+.pdetail{position:fixed;inset:0;z-index:90;background:var(--bg);overflow-y:auto;overscroll-behavior:contain;animation:dIn .45s var(--ease) backwards}
+.pdetail.closing{animation:dOut .22s ease forwards}
+.pdetail .top{position:sticky;top:0}
+.pdetail .post{animation:none}
+@keyframes dIn{from{opacity:0;transform:translateY(36px) scale(.94)}to{opacity:1;transform:none}}
+@keyframes dOut{from{opacity:1}to{opacity:0;transform:translateY(24px) scale(.96)}}
+html[data-ui=new] .fab{left:auto;right:22px;transform:none;animation:fabIn2 .7s var(--spring) .2s backwards}
+html[data-ui=new] .fab:active{transform:scale(.88)}
+@keyframes fabIn2{from{transform:scale(.2);opacity:0}to{transform:none;opacity:1}}
 </style>
 </head>
 <body>
 <div id="app"><div class="boot"><div class="boot-logo">📷</div><div class="boot-name">ぱしゃっと</div><div class="boot-sub">読み込み中…</div></div></div>
+<div id="nav"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
 <script>
@@ -664,10 +691,11 @@ async function route() {
     }
   }
   if (my !== routeSeq) return;
+  let navNode = null;
   if (me && profile && !profile.is_admin && isNewUi() && !(profile.reg_status && profile.reg_status !== "approved")) {
     const hh = location.hash || "#/";
     const act = (hh === "#/" || hh === "#") ? "home" : hh === "#/friends" ? "friends" : hh === "#/archive" ? "archive" : null;
-    if (act && !(isGuest() && act === "friends")) root.append(navBar(act));
+    if (act && !(isGuest() && act === "friends")) navNode = navBar(act);
   }
   {
     const h = location.hash || "#/";
@@ -677,6 +705,7 @@ async function route() {
     lastHash = h; lastDepth = depth;
   }
   $("#app").replaceChildren(root);
+  if (navNode) $("#nav").replaceChildren(navNode); else $("#nav").replaceChildren();
   refreshHook = refresh || null;
   window.scrollTo(0, 0);
 }
@@ -1595,6 +1624,13 @@ async function groupPage(root, gid) {
       return;
     }
     const ctx = { names, profs, isOwner, archived, guest: isGuest(), reload: loadFeed, reactions };
+    if (isNewUi()) {
+      const cols = [el("div", { class: "pcol" }), el("div", { class: "pcol" })];
+      posts.forEach((p, i) => cols[i % 2].append(postTile(p, comments.filter(c => c.post_id === p.id), urls[p.media_path], ctx, reactions.filter(r => r.post_id === p.id).length)));
+      feed.replaceChildren(el("div", { class: "pgrid" }, ...cols),
+        ...(more ? [el("button", { class: "btn ghost big", onclick: () => { limit += 20; loadFeed(); } }, "もっと見る")] : []));
+      return;
+    }
     feed.replaceChildren(
       ...posts.map(p => postCard(p, comments.filter(c => c.post_id === p.id), urls[p.media_path], ctx)),
       ...(more ? [el("button", { class: "btn ghost", onclick: () => { limit += 20; loadFeed(); } }, "もっと見る")] : [])
@@ -1790,6 +1826,43 @@ async function groupPage(root, gid) {
   );
   await loadFeed();
   return loadFeed;
+}
+
+function postTile(p, cmts, url, ctx, rxCount) {
+  const frame = FRAMES[p.frame] ? p.frame : "cream";
+  const media = p.media_type === "video"
+    ? el("video", { src: url ? url + "#t=0.1" : "", playsinline: true, preload: "metadata", poster: TRANSPARENT_GIF })
+    : el("img", { src: url || "", loading: "lazy", alt: "" });
+  if (p.media_type === "video") media.muted = true;
+  const box = el("div", { class: "media" }, media);
+  if (p.media_type === "video") { const b = el("span", { class: "vplay" }); b.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>'; box.append(b); }
+  const meta = [];
+  if (cmts.length) meta.push(el("span", {}, "💬 " + cmts.length));
+  if (rxCount) meta.push(el("span", {}, "❤️ " + rxCount));
+  return el("button", { type: "button", class: "ptile polaroid f-" + frame, onclick: () => openDetail(p, cmts, url, ctx) },
+    box, el("div", { class: "tcap" }, p.caption || fmt(p.taken_at)), el("div", { class: "tmeta" }, ...meta));
+}
+function openDetail(p, cmts, url, ctx) {
+  let closed = false, ov;
+  const onPop = () => close(true);
+  function close(fromPop) {
+    if (closed) return; closed = true;
+    window.removeEventListener("popstate", onPop);
+    document.body.style.overflow = "";
+    ov.classList.add("closing");
+    setTimeout(() => ov.remove(), 230);
+    if (!fromPop) history.back(); else ctx.reload();
+  }
+  const dctx = Object.assign({}, ctx, { reload: async () => { close(); await ctx.reload(); } });
+  ov = el("div", { class: "pdetail" },
+    el("header", { class: "top" },
+      el("button", { class: "icon", type: "button", title: "もどる", onclick: () => { close(); ctx.reload(); } }, "‹"),
+      el("h1", {}, ""), el("span", { class: "icon" })),
+    el("main", { class: "wrap" }, postCard(p, cmts, url, dctx)));
+  document.body.style.overflow = "hidden";
+  history.pushState({ pd: 1 }, "");
+  window.addEventListener("popstate", onPop);
+  document.body.append(ov);
 }
 
 function postCard(p, initialComments, url, ctx) {
