@@ -323,7 +323,7 @@ body{transition:background-color .4s var(--ease),color .4s var(--ease)}
 /* ===== 新しい見た目（html[data-ui=new] のときだけ） ===== */
 .navbar,.gthumb{display:none}
 html[data-ui=new][data-ff=sys] body{font-family:"Zen Maru Gothic",var(--font)}
-html[data-ui=new] .top{border-bottom:0;background:transparent;-webkit-backdrop-filter:none;backdrop-filter:none;padding-top:calc(16px + env(safe-area-inset-top))}
+html[data-ui=new] .top{border-bottom:0;background:var(--bg);padding-top:calc(16px + env(safe-area-inset-top))}
 html[data-ui=new] .top h1{text-align:left;font-size:28px;letter-spacing:.02em}
 html[data-ui=new] .top .acts{gap:2px}
 html[data-ui=new] .top>span.icon{display:none}
