@@ -389,6 +389,20 @@ html[data-ui=new] .hero.on{display:block;position:relative;height:200px;margin-b
 .hero .hcap{position:absolute;left:20px;right:16px;bottom:12px;font-size:16px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hlab{display:none}
 html[data-ui=new] .hlab{display:block;font-size:13px;color:var(--sub);font-weight:500;margin:4px 0 8px 2px}
+
+/* 新しい設定 */
+.srow{display:flex;align-items:center;gap:10px;width:100%;min-height:56px;padding:0 16px;border:0;border-bottom:1px solid var(--line);background:none;text-align:left;font-size:15px;color:var(--ink);cursor:pointer;text-decoration:none}
+.srow:last-child{border-bottom:0}
+.srow .sl{flex:1}
+.srow .dot{width:20px;height:20px;border-radius:50%;background:var(--accent)}
+.sgroup{background:var(--card);border-radius:24px;overflow:hidden;box-shadow:0 2px 10px rgba(80,30,40,.07)}
+.slab{font-size:13px;color:var(--sub);font-weight:500;margin:20px 0 8px 6px}
+.sprof{display:flex;align-items:center;gap:14px}
+.sprof .sn{flex:1;min-width:0}
+.sprof .sname{font-size:18px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.modal.sheet .card{border:0;box-shadow:none;padding:4px 0;background:transparent}
+.modal.sheet .card h2{font-size:17px}
+html[data-ui=new] .modal.sheet input[type=text],html[data-ui=new] .modal.sheet input[type=password],html[data-ui=new] .modal.sheet select{border:1px solid var(--line)}
 </style>
 </head>
 <body>
@@ -1229,6 +1243,37 @@ async function settingsPage(root) {
       toast("パスワードを変更しました。忘れないようにメモしてください");
     }
   }, "パスワードを変更");
+
+  if (isNewUi() && !profile.is_admin && !isGuest()) {
+    const sheet = (title, build, after) => async () => {
+      const body = await build();
+      let ov;
+      const done = () => { ov.remove(); if (after) after(); };
+      ov = el("div", { class: "overlay", onclick: e => { if (e.target === ov) done(); } },
+        el("div", { class: "modal sheet" }, el("h2", {}, title), body, el("button", { class: "btn ghost big", type: "button", onclick: done }, "閉じる")));
+      document.body.append(ov);
+    };
+    const row = (label, fn, right) => el("button", { class: "srow", type: "button", onclick: fn }, el("span", { class: "sl" }, label), right || null, el("span", { class: "chev" }, "›"));
+    const nameCard = () => el("div", { class: "card" }, el("label", {}, "名前", nameIn), saveName);
+    root.append(topbar("設定", { back: true }), el("main", { class: "wrap" },
+      el("div", { class: "sgroup", style: "padding:14px 16px" }, el("div", { class: "sprof" },
+        avatarEl(profile, "lg"),
+        el("div", { class: "sn" }, el("div", { class: "sname" }, profile.display_name), el("div", { class: "sub" }, "@" + profile.login_id)),
+        el("button", { class: "btn sm", type: "button", style: "min-height:44px", onclick: sheet("プロフィール", () => el("div", {}, avatarSettingsCard(), nameCard()), () => route()) }, "編集"))),
+      el("div", { class: "slab" }, "基本"),
+      el("div", { class: "sgroup" },
+        row("通知", sheet("通知", () => pushSettingsCard())),
+        row("アプリロック", sheet("アプリロック", () => lockSettingsCard())),
+        row("着せ替え", sheet("着せ替え", () => themeSettingsCard()), el("span", { class: "dot" }))),
+      el("div", { class: "slab" }, "アカウント"),
+      el("div", { class: "sgroup" },
+        row("パスワード変更", sheet("パスワード変更", () => el("div", { class: "card" }, el("label", {}, "新しいパスワード（6桁の数字）", pw1), el("label", {}, "もう一度", pw2), savePw))),
+        row("本名の登録", sheet("本名の登録", () => realInfoCard())),
+        row("IDの変更届", sheet("IDの変更届", () => idChangeCard())),
+        el("a", { class: "srow", href: "#/rejected" }, el("span", { class: "sl" }, "拒否中のグループ"), el("span", { class: "chev" }, "›"))),
+      el("button", { class: "btn ghost big", type: "button", style: "margin-top:22px", onclick: () => logout() }, "ログアウト")));
+    return;
+  }
 
   const pushCard = profile.is_admin ? null : await pushSettingsCard();
   const avatarCard = profile.is_admin ? null : avatarSettingsCard();
