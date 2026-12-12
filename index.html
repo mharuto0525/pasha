@@ -403,6 +403,21 @@ html[data-ui=new] .hlab{display:block;font-size:13px;color:var(--sub);font-weigh
 .modal.sheet .card{border:0;box-shadow:none;padding:4px 0;background:transparent}
 .modal.sheet .card h2{font-size:17px}
 html[data-ui=new] .modal.sheet input[type=text],html[data-ui=new] .modal.sheet input[type=password],html[data-ui=new] .modal.sheet select{border:1px solid var(--line)}
+
+/* 手順2：動き（新しい見た目のとき） */
+html[data-ui=new] .overlay{align-items:flex-end;padding:0}
+html[data-ui=new] .modal{max-width:520px;border-radius:28px 28px 0 0;padding-bottom:calc(20px + env(safe-area-inset-bottom));animation:sheetUp .5s var(--ease) backwards;will-change:transform}
+html[data-ui=new] .modal::before{content:"";display:block;width:40px;height:5px;border-radius:3px;background:var(--line);margin:-8px auto 12px}
+html[data-ui=new] .overlay.closing .modal{animation:sheetDown .23s ease forwards}
+@keyframes sheetUp{from{transform:translateY(100%)}to{transform:none}}
+@keyframes sheetDown{from{transform:none}to{transform:translateY(100%)}}
+html[data-ui=new] .pcol>.ptile{animation:itemIn .6s var(--ease) backwards}
+html[data-ui=new] .pcol>.ptile:nth-child(2){animation-delay:.06s}
+html[data-ui=new] .pcol>.ptile:nth-child(3){animation-delay:.12s}
+html[data-ui=new] .pcol>.ptile:nth-child(n+4){animation-delay:.18s}
+.ptile .media img{opacity:0;transition:opacity .45s ease}
+.ptile .media img.ld{opacity:1}
+.pdetail{will-change:transform}
 </style>
 </head>
 <body>
@@ -746,6 +761,29 @@ async function route() {
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);
+// 下から出るシートを、指で下に引っぱって閉じる（新しい見た目のとき）
+(function () {
+  let m = null, sy = 0, dy = 0;
+  document.addEventListener("touchstart", e => {
+    if (document.documentElement.dataset.ui !== "new") return;
+    const t = e.target.closest && e.target.closest(".overlay .modal");
+    if (!t || t.scrollTop > 0 || e.touches.length !== 1 || e.target.closest("input,textarea,select")) { m = null; return; }
+    m = t; sy = e.touches[0].clientY; dy = 0;
+  }, { passive: true });
+  document.addEventListener("touchmove", e => {
+    if (!m) return;
+    if (m.scrollTop > 0) { m.style.transform = ""; m = null; return; }
+    dy = e.touches[0].clientY - sy;
+    if (dy > 0) { m.style.animation = "none"; m.style.transition = "none"; m.style.transform = `translateY(${dy}px)`; }
+  }, { passive: true });
+  document.addEventListener("touchend", () => {
+    if (!m) return;
+    const t = m; m = null;
+    if (dy > 110) { const ov = t.closest(".overlay"); t.style.transition = "transform .22s ease"; t.style.transform = "translateY(100%)"; setTimeout(() => { if (ov) ov.remove(); }, 160); }
+    else if (dy > 0) { t.style.transition = "transform .45s cubic-bezier(.34,1.56,.64,1)"; t.style.transform = ""; }
+  });
+})();
+
 document.addEventListener("visibilitychange", () => { if (!document.hidden && refreshHook) refreshHook(); });
 
 // ====== ログイン / 登録 ======
@@ -1916,25 +1954,39 @@ function postTile(p, cmts, url, ctx, rxCount) {
   const frame = FRAMES[p.frame] ? p.frame : "cream";
   const media = p.media_type === "video"
     ? el("video", { src: url ? url + "#t=0.1" : "", playsinline: true, preload: "metadata", poster: TRANSPARENT_GIF })
-    : el("img", { src: url || "", loading: "lazy", alt: "" });
+    : el("img", { onload: e => e.target.classList.add("ld"), src: url || "", loading: "lazy", alt: "" });
   if (p.media_type === "video") media.muted = true;
+  else if (media.complete) media.classList.add("ld");
   const box = el("div", { class: "media" }, media);
   if (p.media_type === "video") { const b = el("span", { class: "vplay" }); b.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>'; box.append(b); }
   const meta = [];
   if (cmts.length) meta.push(el("span", {}, "💬 " + cmts.length));
   if (rxCount) meta.push(el("span", {}, "❤️ " + rxCount));
-  return el("button", { type: "button", class: "ptile polaroid f-" + frame, onclick: () => openDetail(p, cmts, url, ctx) },
+  return el("button", { type: "button", class: "ptile polaroid f-" + frame, onclick: e => openDetail(p, cmts, url, ctx, e.currentTarget) },
     box, el("div", { class: "tcap" }, p.caption || fmt(p.taken_at)), el("div", { class: "tmeta" }, ...meta));
 }
-function openDetail(p, cmts, url, ctx) {
+function openDetail(p, cmts, url, ctx, tileEl) {
   let closed = false, ov;
+  const ease = "cubic-bezier(.32,.72,0,1)";
+  const reduce = document.documentElement.dataset.anim === "off" || (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const clipOf = () => {
+    if (reduce || !tileEl || !tileEl.isConnected || !ov.animate) return null;
+    const r = tileEl.getBoundingClientRect(), W = innerWidth, H = innerHeight;
+    if (r.bottom < 0 || r.top > H) return null;
+    return `inset(${Math.max(0, r.top)}px ${Math.max(0, W - r.right)}px ${Math.max(0, H - r.bottom)}px ${Math.max(0, r.left)}px round 8px)`;
+  };
+  const FULL = "inset(0px 0px 0px 0px round 0px)";
   const onPop = () => close(true);
-  function close(fromPop) {
+  function close(fromPop, viaDrag) {
     if (closed) return; closed = true;
     window.removeEventListener("popstate", onPop);
     document.body.style.overflow = "";
-    ov.classList.add("closing");
-    setTimeout(() => ov.remove(), 230);
+    const c = viaDrag ? null : clipOf();
+    if (c) {
+      ov.style.transform = "";
+      const a = ov.animate([{ clipPath: FULL, opacity: 1 }, { clipPath: c, opacity: .3 }], { duration: 320, easing: ease, fill: "forwards" });
+      a.onfinish = () => ov.remove();
+    } else { ov.classList.add("closing"); setTimeout(() => ov.remove(), 230); }
     if (!fromPop) history.back(); else ctx.reload();
   }
   const dctx = Object.assign({}, ctx, { reload: async () => { close(); await ctx.reload(); } });
@@ -1943,10 +1995,27 @@ function openDetail(p, cmts, url, ctx) {
       el("button", { class: "icon", type: "button", title: "もどる", onclick: () => { close(); ctx.reload(); } }, "‹"),
       el("h1", {}, ""), el("span", { class: "icon" })),
     el("main", { class: "wrap" }, postCard(p, cmts, url, dctx)));
+  // 下へ引っぱって閉じる
+  let sy = 0, dy = 0, drag = false;
+  ov.addEventListener("touchstart", e => { if (ov.scrollTop <= 0 && e.touches.length === 1) { sy = e.touches[0].clientY; dy = 0; drag = true; } }, { passive: true });
+  ov.addEventListener("touchmove", e => {
+    if (!drag) return;
+    if (ov.scrollTop > 0) { drag = false; ov.style.transform = ""; return; }
+    dy = e.touches[0].clientY - sy;
+    if (dy > 0) { ov.style.animation = "none"; ov.style.transition = "none"; ov.style.transform = `translateY(${dy * 0.6}px) scale(${1 - Math.min(dy, 300) / 3000})`; }
+  }, { passive: true });
+  ov.addEventListener("touchend", () => {
+    if (!drag) return; drag = false;
+    if (dy > 110) { close(false, true); }
+    else if (dy > 0) { ov.style.transition = "transform .45s cubic-bezier(.34,1.56,.64,1)"; ov.style.transform = ""; }
+  });
+  const c0 = clipOf();
+  if (c0) ov.style.animation = "none";
   document.body.style.overflow = "hidden";
   history.pushState({ pd: 1 }, "");
   window.addEventListener("popstate", onPop);
   document.body.append(ov);
+  if (c0) ov.animate([{ clipPath: c0, opacity: .5 }, { clipPath: FULL, opacity: 1 }], { duration: 520, easing: ease });
 }
 
 function postCard(p, initialComments, url, ctx) {
