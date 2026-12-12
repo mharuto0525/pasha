@@ -367,6 +367,28 @@ html[data-ui=new] .pgrid .pcol+.pcol{margin-top:28px}
 html[data-ui=new] .fab{left:auto;right:22px;transform:none;animation:fabIn2 .7s var(--spring) .2s backwards}
 html[data-ui=new] .fab:active{transform:scale(.88)}
 @keyframes fabIn2{from{transform:scale(.2);opacity:0}to{transform:none;opacity:1}}
+
+/* 新カメラ・入力欄・新着 */
+html[data-ui=new] .cam{background:#17110F}
+html[data-ui=new] .cam .view{width:calc(100% - 28px);margin:0 14px;border-radius:28px}
+html[data-ui=new] .cam .bar button{min-height:44px;background:rgba(255,255,255,.14);border-radius:22px;padding:0 16px}
+html[data-ui=new] .cam .zoombar{left:50%;right:auto;transform:translateX(-50%);padding:4px;border-radius:26px;background:rgba(0,0,0,.4);bottom:12px}
+html[data-ui=new] .cam .zoombar button{min-width:44px;height:40px;background:none}
+html[data-ui=new] .cam .zoombar button.on{background:rgba(255,255,255,.26);color:#fff}
+html[data-ui=new] .cam .modes{gap:22px}
+html[data-ui=new] .cam .modes button{border-radius:0;background:none;border-bottom:2px solid transparent;padding:8px 2px;min-height:44px}
+html[data-ui=new] .cam .modes button.on{background:none;border-bottom-color:#fff}
+html[data-ui=new] input[type=text],html[data-ui=new] input[type=password],html[data-ui=new] input[type=email],html[data-ui=new] select{border-radius:16px;border-color:transparent}
+html[data-ui=new] .tabs button,html[data-ui=new] .tseg button{min-height:44px}
+html[data-ui=new] .hero{display:none}
+html[data-ui=new] .hero.on{display:block;position:relative;height:200px;margin-bottom:18px;border-radius:28px;background:var(--tint);overflow:hidden;text-decoration:none;animation:itemIn .6s var(--ease) backwards}
+.hero .hph{position:absolute;width:104px;height:128px;border-radius:14px;border:3px solid #fff;box-shadow:0 4px 12px rgba(80,30,40,.2);object-fit:cover;background:#ddd}
+.hero .hph:nth-child(1){left:38px;top:34px;transform:rotate(-7deg)}
+.hero .hph:nth-child(2){left:120px;top:18px;width:112px;height:140px;transform:rotate(4deg)}
+.hero .hph:nth-child(3){left:214px;top:34px;transform:rotate(-3deg)}
+.hero .hcap{position:absolute;left:20px;right:16px;bottom:12px;font-size:16px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hlab{display:none}
+html[data-ui=new] .hlab{display:block;font-size:13px;color:var(--sub);font-weight:500;margin:4px 0 8px 2px}
 </style>
 </head>
 <body>
@@ -1513,10 +1535,27 @@ async function homePage(root) {
   const bellLink = el("a", { class: "icon", href: "#/notifications", title: "通知", style: "font-size:22px" }, "🔔", unread ? el("span", { class: "badge" }, unread > 99 ? "99+" : unread) : null);
   const friendsLink = isGuest() ? null : el("a", { class: "icon", href: "#/friends", title: "フレンド", style: "font-size:22px" }, "👫", pending ? el("span", { class: "badge" }, pending) : null);
   const card = (g, cls) => el("a", { class: "gcard" + (cls ? " " + cls : ""), href: "#/g/" + g.id }, isNewUi() ? el("span", { class: "gleft" }, el("span", { class: "gthumb", style: "background:" + thumbFor(g.name) }), el("span", { class: "gname" }, g.name)) : el("span", { class: "gname" }, g.name), el("span", { class: "chev" }, "›"));
+  const heroEl = el("a", { class: "hero", href: "#/" });
+  if (isNewUi() && !isGuest()) (async () => {
+    try {
+      const nm = Object.fromEntries(groups.map(g => [g.id, g.name]));
+      const { data: ps } = await sb.from("posts").select("id,group_id,media_path,media_type,taken_at").eq("media_type", "photo").order("taken_at", { ascending: false }).limit(3);
+      if (!ps || !ps.length) return;
+      const { data: us } = await sb.storage.from("media").createSignedUrls(ps.map(x => x.media_path), 3600);
+      const um = {}; (us || []).forEach(x => { if (x.path && x.signedUrl) um[x.path] = x.signedUrl; });
+      const imgs = ps.filter(x => um[x.media_path]).map(x => el("img", { class: "hph", src: um[x.media_path], alt: "" }));
+      if (!imgs.length) return;
+      heroEl.href = "#/g/" + ps[0].group_id;
+      heroEl.replaceChildren(...imgs, el("div", { class: "hcap" }, (nm[ps[0].group_id] || "グループ") + " の新着"));
+      heroEl.classList.add("on");
+    } catch (e) { console.error(e); }
+  })();
   root.append(
     topbar(APP_NAME, { actions: isNewUi() ? [bellLink, el("a", { class: "me", href: "#/settings", title: "設定" }, avatarEl(profile))] : [bellLink, ...(friendsLink ? [friendsLink] : []), gearLink()] }),
     el("main", { class: "wrap" },
       installTip(),
+      isNewUi() ? heroEl : null,
+      isNewUi() ? el("div", { class: "hlab" }, "グループ") : null,
       active.length
         ? el("div", { class: "glist" }, active.map(g => card(g)))
         : el("p", { class: "empty" }, "まだグループがありません。", el("br"), isGuest() ? "招待リンクを開くと、グループに参加できます。" : "グループを作って、友達を招待しよう！"),
