@@ -1740,7 +1740,7 @@ async function groupPage(root, gid) {
     const more = rows.length > limit;
     const posts = rows.slice(0, limit);
     let comments = [], reactions = [];
-    const urls = {};
+    const urls = {}, turls = {};
     if (posts.length) {
       const [c, s, rr] = await Promise.all([
         sb.from("comments").select("*").in("post_id", posts.map(p => p.id)).order("created_at"),
@@ -1750,17 +1750,24 @@ async function groupPage(root, gid) {
       comments = c.data || [];
       reactions = rr.data || [];
       (s.data || []).forEach(x => { if (x.path && x.signedUrl) urls[x.path] = x.signedUrl; });
+      if (isNewUi()) {
+        const tp = posts.filter(p => p.media_type === "photo").map(p => THUMB(p.media_path));
+        if (tp.length) {
+          const { data: ts } = await sb.storage.from("media").createSignedUrls(tp, 3600);
+          (ts || []).forEach(x => { if (x.path && x.signedUrl) turls[x.path.slice(0, -6)] = x.signedUrl; });
+        }
+      }
     }
     if (!posts.length) {
       feed.replaceChildren(el("p", { class: "empty" }, archived ? "投稿はありません。" : "まだ投稿がありません。", archived ? null : [el("br"), "下のカメラボタンで最初の1枚を撮ろう📷"]));
       return;
     }
-    const ctx = { names, profs, isOwner, archived, guest: isGuest(), reload: loadFeed, reactions };
+    const ctx = { names, profs, isOwner, archived, guest: isGuest(), reload: loadFeed, reactions, canThumb: !archived && !isGuest() };
     if (isNewUi()) {
       const cols = [el("div", { class: "pcol" }), el("div", { class: "pcol" })];
-      posts.forEach((p, i) => cols[i % 2].append(postTile(p, comments.filter(c => c.post_id === p.id), urls[p.media_path], ctx, reactions.filter(r => r.post_id === p.id).length)));
+      posts.forEach((p, i) => cols[i % 2].append(postTile(p, comments.filter(c => c.post_id === p.id), urls[p.media_path], ctx, reactions.filter(r => r.post_id === p.id).length, turls[p.media_path])));
       feed.replaceChildren(el("div", { class: "pgrid" }, ...cols),
-        ...(more ? [el("button", { class: "btn ghost big", onclick: () => { limit += 20; loadFeed(); } }, "もっと見る")] : []));
+        ...(more ? [moreSentinel()] : []));
       return;
     }
     feed.replaceChildren(
@@ -1769,6 +1776,14 @@ async function groupPage(root, gid) {
     );
   }
 
+  function moreSentinel() {
+    const b = el("button", { class: "btn ghost big", onclick: () => { limit += 20; loadFeed(); } }, "もっと見る");
+    if ("IntersectionObserver" in window) {
+      const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) { io.disconnect(); b.textContent = "読み込み中…"; limit += 20; loadFeed(); } }, { rootMargin: "600px" });
+      setTimeout(() => { if (b.isConnected) io.observe(b); }, 0);
+    }
+    return b;
+  }
   // メンバー・友達追加・アーカイブのシート
   function openMembers() {
     let overlay;
@@ -1817,7 +1832,7 @@ async function groupPage(root, gid) {
         // 先に写真・動画のファイルを消す（グループが消えると、他の人のファイルを消せなくなるため）
         const { data: ps, error: pe } = await sb.from("posts").select("media_path").eq("group_id", gid);
         if (pe) throw pe;
-        const paths = (ps || []).map(p => p.media_path);
+        const paths = (ps || []).flatMap(p => [p.media_path, THUMB(p.media_path)]);
         for (let i = 0; i < paths.length; i += 100) {
           const { error } = await sb.storage.from("media").remove(paths.slice(i, i + 100));
           if (error) throw error;
@@ -1960,13 +1975,59 @@ async function groupPage(root, gid) {
   return loadFeed;
 }
 
-function postTile(p, cmts, url, ctx, rxCount) {
+// ===== サムネイル（軽量化）: 元ファイルの隣に <path>.t.jpg を置く =====
+const THUMB = p => p + ".t.jpg";
+function makeThumb(src, max = 480) {
+  return new Promise(res => {
+    try {
+      const draw = im => {
+        const w = im.naturalWidth || im.width, h = im.naturalHeight || im.height;
+        if (!w || !h) return res(null);
+        const k = Math.min(1, max / Math.max(w, h));
+        const c = document.createElement("canvas");
+        c.width = Math.round(w * k); c.height = Math.round(h * k);
+        c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+        c.toBlob(b => res(b), "image/jpeg", 0.72);
+      };
+      if (src instanceof Blob) {
+        const u = URL.createObjectURL(src), im = new Image();
+        im.onload = () => { draw(im); URL.revokeObjectURL(u); };
+        im.onerror = () => { URL.revokeObjectURL(u); res(null); };
+        im.src = u;
+      } else draw(src);
+    } catch { res(null); }
+  });
+}
+// 古い写真にはサムネが無いので、表示できたあとに1枚ずつ作って置いておく（失敗しても気にしない）
+const _bf = { q: [], run: false, seen: new Set() };
+function backfillThumb(path, img) {
+  if (_bf.seen.has(path)) return; _bf.seen.add(path);
+  _bf.q.push({ path, img });
+  if (_bf.run) return; _bf.run = true;
+  (async () => {
+    while (_bf.q.length) {
+      const { path, img } = _bf.q.shift();
+      try {
+        if (!img.isConnected) continue;
+        const b = await makeThumb(img);
+        if (b) await sb.storage.from("media").upload(THUMB(path), b, { contentType: "image/jpeg", cacheControl: "31536000", upsert: false });
+      } catch {}
+      await new Promise(r => setTimeout(r, 300));
+    }
+    _bf.run = false;
+  })();
+}
+function postTile(p, cmts, url, ctx, rxCount, turl) {
   const frame = FRAMES[p.frame] ? p.frame : "cream";
   const media = p.media_type === "video"
     ? el("video", { src: url ? url + "#t=0.1" : "", playsinline: true, preload: "metadata", poster: TRANSPARENT_GIF })
-    : el("img", { onload: e => e.target.classList.add("ld"), src: url || "", loading: "lazy", alt: "" });
+    : el("img", { src: turl || url || "", loading: "lazy", decoding: "async", alt: "" });
+  if (p.media_type !== "video") {
+    media.onload = () => { media.classList.add("ld"); if (!turl && url && p.media_type === "photo" && ctx.canThumb) backfillThumb(p.media_path, media); };
+    media.onerror = () => { if (turl && url && media.src !== url) media.src = url; };
+  }
   if (p.media_type === "video") media.muted = true;
-  else if (media.complete) media.classList.add("ld");
+  else if (media.complete && media.naturalWidth) media.onload();
   const box = el("div", { class: "media" }, media);
   if (p.media_type === "video") { const b = el("span", { class: "vplay" }); b.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>'; box.append(b); }
   const meta = [];
@@ -2083,7 +2144,7 @@ function postCard(p, initialComments, url, ctx) {
     if (!confirm("この投稿を削除しますか？")) return;
     const { data, error } = await sb.from("posts").delete().eq("id", p.id).select();
     if (error || !data || !data.length) { toast("削除できませんでした"); return; }
-    await sb.storage.from("media").remove([p.media_path]);
+    await sb.storage.from("media").remove([p.media_path, THUMB(p.media_path)]);
     toast("削除しました");
     reload();
   }
@@ -2472,12 +2533,16 @@ function openCamera(gid, onPosted) {
       const path = `${gid}/${crypto.randomUUID()}.${ext}`;
       const { error: ue } = await sb.storage.from("media").upload(path, blob, { contentType: blob.type, cacheControl: "3600" });
       if (ue) throw ue;
+      if (type === "photo") {
+        const tb = await makeThumb(blob);
+        if (tb) { try { await sb.storage.from("media").upload(THUMB(path), tb, { contentType: "image/jpeg", cacheControl: "31536000" }); } catch {} }
+      }
       const row = { group_id: gid, media_path: path, media_type: type, taken_at: takenAt.toISOString() };
       const cp = capInp.value.trim().slice(0, 40);
       if (cp) row.caption = cp;
       if (fpick.get() !== "cream") row.frame = fpick.get();
       const { error: pe } = await sb.from("posts").insert(row);
-      if (pe) { await sb.storage.from("media").remove([path]); throw pe; }
+      if (pe) { await sb.storage.from("media").remove([path, THUMB(path)]); throw pe; }
       toast("投稿しました ✨");
       onPosted();
     } catch (e) {
