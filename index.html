@@ -103,7 +103,7 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--font)}
 body{min-height:100dvh}
-html,body{overflow-x:hidden}
+html,body{overflow-x:clip}
 #app{overflow-x:clip}
 button,input{font:inherit;color:inherit}
 a{color:inherit}
@@ -716,6 +716,7 @@ function syncNav() {
 }
 
 async function route() {
+  document.body.style.overflow = ""; document.querySelectorAll(".pdetail").forEach(x => x.remove());
   const my = ++routeSeq;
   syncNav();
   refreshHook = null;
@@ -2082,7 +2083,6 @@ function openDetail(p, cmts, url, ctx, tileEl) {
   });
   const c0 = clipOf();
   if (c0) ov.style.animation = "none";
-  document.body.style.overflow = "hidden";
   history.pushState({ pd: 1 }, "");
   window.addEventListener("popstate", onPop);
   document.body.append(ov);
