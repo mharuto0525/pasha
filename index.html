@@ -701,8 +701,21 @@ function authMessage(err) {
 
 // ====== ルーター ======
 let lastHash = null, lastDepth = 0;
+// 下のバー：画面の切り替えの最初に出し分けるので、途中で消えない（設定・グループの画面では隠す）
+function syncNav() {
+  const nv = document.getElementById("nav");
+  if (!nv) return;
+  const hh = location.hash || "#/";
+  const act = (hh === "#/" || hh === "#") ? "home" : hh === "#/friends" ? "friends" : hh === "#/archive" ? "archive" : hh === "#/notifications" ? "none" : null;
+  const ok = me && profile && !profile.is_admin && isNewUi() && !(profile.reg_status && profile.reg_status !== "approved");
+  if (!ok || !act || (isGuest() && act === "friends")) { if (nv.firstChild) nv.replaceChildren(); delete nv.dataset.k; return; }
+  const key = act + (isGuest() ? "g" : "");
+  if (nv.dataset.k !== key) { nv.dataset.k = key; nv.replaceChildren(navBar(act)); }
+}
+
 async function route() {
   const my = ++routeSeq;
+  syncNav();
   refreshHook = null;
   if (window.__camClose) window.__camClose();
   const root = el("div");
@@ -743,12 +756,6 @@ async function route() {
     }
   }
   if (my !== routeSeq) return;
-  let navNode = null;
-  if (me && profile && !profile.is_admin && isNewUi() && !(profile.reg_status && profile.reg_status !== "approved")) {
-    const hh = location.hash || "#/";
-    const act = (hh === "#/" || hh === "#") ? "home" : hh === "#/friends" ? "friends" : hh === "#/archive" ? "archive" : (hh === "#/notifications" || hh === "#/settings") ? "none" : null;
-    if (act && !(isGuest() && act === "friends")) navNode = navBar(act);
-  }
   {
     const h = location.hash || "#/";
     const depth = h === "#/" || h === "#" ? 0 : 1;
@@ -757,7 +764,7 @@ async function route() {
     lastHash = h; lastDepth = depth;
   }
   $("#app").replaceChildren(root);
-  if (navNode) $("#nav").replaceChildren(navNode); else $("#nav").replaceChildren();
+  syncNav();
   refreshHook = refresh || null;
   window.scrollTo(0, 0);
 }
