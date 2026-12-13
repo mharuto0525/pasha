@@ -2059,12 +2059,12 @@ function openDetail(p, cmts, url, ctx, tileEl) {
       const a = ov.animate([{ clipPath: FULL, opacity: 1 }, { clipPath: c, opacity: .3 }], { duration: 320, easing: ease, fill: "forwards" });
       a.onfinish = () => ov.remove();
     } else { ov.classList.add("closing"); setTimeout(() => ov.remove(), 230); }
-    if (!fromPop) history.back(); else ctx.reload();
+    if (!fromPop) history.back();
   }
   const dctx = Object.assign({}, ctx, { reload: async () => { close(); await ctx.reload(); } });
   ov = el("div", { class: "pdetail" },
     el("header", { class: "top" },
-      el("button", { class: "icon", type: "button", title: "もどる", onclick: () => { close(); ctx.reload(); } }, "‹"),
+      el("button", { class: "icon", type: "button", title: "もどる", onclick: () => { close(); } }, "‹"),
       el("h1", {}, ""), el("span", { class: "icon" })),
     el("main", { class: "wrap" }, postCard(p, cmts, url, dctx)));
   // 下へ引っぱって閉じる
