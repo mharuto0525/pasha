@@ -335,7 +335,7 @@ html[data-ui=new] .btn{min-height:44px}
 html[data-ui=new] .wrap{padding-bottom:calc(130px + env(safe-area-inset-bottom))}
 html[data-ui=new] .top .me{width:44px;height:44px;display:flex;align-items:center;justify-content:center;text-decoration:none}
 html[data-ui=new] .top .me .avatar{width:40px;height:40px;font-size:18px}
-html[data-ui=new] .navbar{display:flex;position:fixed;left:12px;right:12px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:20;max-width:496px;margin:0 auto;height:68px;border-radius:34px;background:var(--card);box-shadow:0 8px 28px rgba(0,0,0,.18);align-items:center;justify-content:space-around;padding:0 6px}
+html[data-ui=new] .navbar{transform:translateZ(0);backface-visibility:hidden;display:flex;position:fixed;left:12px;right:12px;bottom:calc(16px + env(safe-area-inset-bottom));z-index:20;max-width:496px;margin:0 auto;height:68px;border-radius:34px;background:var(--card);box-shadow:0 8px 28px rgba(0,0,0,.18);align-items:center;justify-content:space-around;padding:0 6px}
 .navbar a,.navbar button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;height:56px;border:0;background:none;color:var(--ink);font-size:12px;font-weight:700;text-decoration:none;white-space:nowrap;cursor:pointer;padding:0}
 .navbar a.on{color:var(--accent)}
 .navbar .make{flex:none;flex-direction:row;gap:6px;height:52px;padding:0 14px;border-radius:26px;background:var(--accent);color:var(--on-accent);font-size:14px}
@@ -766,7 +766,7 @@ async function route() {
   $("#app").replaceChildren(root);
   syncNav();
   refreshHook = refresh || null;
-  window.scrollTo(0, 0);
+  window.scrollTo({ top: 0, left: 0, behavior: "instant" });
 }
 window.addEventListener("hashchange", route);
 // 下から出るシートを、指で下に引っぱって閉じる（新しい見た目のとき）
