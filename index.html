@@ -429,6 +429,7 @@ html[data-ui=new] .pcol>.ptile:nth-child(n+4){animation-delay:.18s}
 html[data-ui=new],html[data-ui=new] body{overscroll-behavior-y:none}
 
 /* 通話 */
+.testres p{margin:10px 0;line-height:1.7;overflow-wrap:anywhere;font-size:14px}
 .btn.callgo{background:#2e9e5b;color:#fff;min-width:46px}
 .btn.callok{background:#2e9e5b;color:#fff}
 .callin{position:fixed;left:10px;right:10px;top:calc(10px + env(safe-area-inset-top));z-index:600;max-width:480px;margin:0 auto;display:flex;align-items:center;gap:8px;padding:12px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:22px;box-shadow:0 12px 34px rgba(40,28,20,.28);animation:callDrop .35s ease}
@@ -1595,6 +1596,7 @@ async function friendsPage(root) {
           el("button", { class: "btn danger sm", onclick: () => doBlock(other(f)) }, "ブロック"))))
       : el("p", { class: "note", style: "margin-top:4px" }, "まだフレンドがいません。上でIDを入れて申請しよう。"));
 
+    if (friends.length) kids.push(el("button", { class: "btn ghost big", type: "button", onclick: () => Call.test() }, "通話の接続テスト"));
     if (outgoing.length) {
       kids.push(el("div", { class: "sect" }, "送った申請（返事待ち）"));
       kids.push(el("div", { class: "rows" }, outgoing.map(f => row(f.addressee_id,
@@ -2838,7 +2840,7 @@ const Call = (() => {
     return true;
   }
   async function makePc(c) {
-    if (!ice) { try { const { data, error } = await sb.rpc("call_ice"); if (!error) ice = data || []; } catch (_) {} }
+    try { const { data, error } = await sb.rpc("call_ice"); if (!error) ice = data || []; } catch (_) {}
     if (cur !== c) return false;
     const stun = { urls: "stun:stun.l.google.com:19302" };
     let pc;
@@ -2995,7 +2997,47 @@ const Call = (() => {
   window.addEventListener("hashchange", minimize);
   window.addEventListener("pagehide", () => { if (cur && cur.state !== "incoming") hangup(); });
 
-  return { listen, stop, start };
+  // ---- 接続テスト：中継サーバー(TURN)が使えるかを調べる（パスワードは画面に出さない） ----
+  async function diagnose() {
+    const { data, error } = await sb.rpc("call_ice");
+    if (error) return ["❌ 通話の設定を読めません。setup_v8_call.sql を実行してください"];
+    const list = data || [];
+    if (!list.length) return ["❌ 中継サーバーが設定されていません（turn_settei.sql を実行してください）"];
+    const urls = list.flatMap(x => [].concat(x.urls || []));
+    const vals = list.flatMap(x => [...[].concat(x.urls || []), x.username || "", x.credential || ""]);
+    const out = ["サーバー：" + urls.join("　")];
+    if (vals.some(v => /ここに/.test(v))) return [...out, "❌「ここに〜」を書き換えていない所があります"];
+    if (vals.some(v => /\s/.test(v))) out.push("⚠ サーバー名・ユーザー名・パスワードのどこかに、空白か改行が入っています");
+    let pc;
+    try { pc = new RTCPeerConnection({ iceServers: list, iceTransportPolicy: "relay" }); }
+    catch (e) { return [...out, "❌ 書き方が違います：" + e.message]; }
+    const codes = new Set();
+    const found = await new Promise(res => {
+      const t = setTimeout(() => res(false), 12000), end = v => { clearTimeout(t); res(v); };
+      pc.onicecandidate = e => { if (!e.candidate) end(false); else if (/ typ relay /.test(e.candidate.candidate)) end(true); };
+      pc.onicecandidateerror = e => codes.add(e.errorCode);
+      pc.createDataChannel("t");
+      pc.createOffer().then(o => pc.setLocalDescription(o)).catch(() => end(false));
+    });
+    pc.close();
+    if (found) return [...out, "✅ 中継サーバーは使えます"];
+    if (codes.has(401) || codes.has(403)) out.push("❌ ユーザー名かパスワードが違います");
+    else out.push("❌ 中継サーバーにつながりません。サーバー名が正しいか確認してください");
+    if (codes.size) out.push("エラー番号：" + [...codes].join(", "));
+    return out;
+  }
+  async function test() {
+    const body = el("div", { class: "testres" }, el("p", {}, "調べています…（10秒ほど）"));
+    const overlay = el("div", { class: "overlay" }, el("div", { class: "modal" },
+      el("h2", {}, "通話の接続テスト"), body,
+      el("button", { class: "btn ghost big", type: "button", onclick: () => overlay.remove() }, "閉じる")));
+    document.body.append(overlay);
+    let lines;
+    try { lines = await diagnose(); } catch (e) { lines = ["❌ 調べられませんでした：" + e.message]; }
+    body.replaceChildren(...lines.map(t => el("p", {}, t)));
+  }
+
+  return { listen, stop, start, test };
 })();
 
 // ====== 起動 ======
