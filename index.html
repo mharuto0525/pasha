@@ -427,6 +427,32 @@ html[data-ui=new] .pcol>.ptile:nth-child(n+4){animation-delay:.18s}
 .ptile .media img.ld{opacity:1}
 .pdetail{will-change:transform}
 html[data-ui=new],html[data-ui=new] body{overscroll-behavior-y:none}
+
+/* 通話 */
+.btn.callgo{background:#2e9e5b;color:#fff;min-width:46px}
+.btn.callok{background:#2e9e5b;color:#fff}
+.callin{position:fixed;left:10px;right:10px;top:calc(10px + env(safe-area-inset-top));z-index:600;max-width:480px;margin:0 auto;display:flex;align-items:center;gap:8px;padding:12px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:22px;box-shadow:0 12px 34px rgba(40,28,20,.28);animation:callDrop .35s ease}
+@keyframes callDrop{from{transform:translateY(-140%)}}
+.callin-t{flex:1;min-width:0;line-height:1.5}
+.callin-t b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.callin-t span{font-size:12px;color:var(--sub)}
+.callin .btn{padding:10px 14px;white-space:nowrap;flex:none}
+.callview{position:fixed;inset:0;z-index:500;background:var(--bg);color:var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:calc(20px + env(safe-area-inset-top)) 20px calc(40px + env(safe-area-inset-bottom))}
+.callview[hidden]{display:none}
+.avatar.xl{width:128px;height:128px;font-size:60px;overflow:hidden}
+.avatar.xl img{width:100%;height:100%;object-fit:cover}
+.callname{font-size:24px;font-weight:700}
+.callst{color:var(--sub);font-size:16px;min-height:24px;font-variant-numeric:tabular-nums}
+.callops{display:flex;gap:28px;margin-top:56px}
+.callbtn{width:92px;height:92px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;font-weight:700;font-size:14px;cursor:pointer}
+.callbtn.on{background:var(--ink);color:var(--bg)}
+.callbtn.end{background:#d64545;border-color:#d64545;color:#fff}
+.callmin{position:absolute;left:12px;top:calc(12px + env(safe-area-inset-top));background:none;border:0;color:var(--sub);font:inherit;font-size:14px;padding:10px;cursor:pointer}
+.callbar{position:fixed;left:0;right:0;top:0;z-index:500;height:calc(40px + env(safe-area-inset-top));padding:env(safe-area-inset-top) 12px 0;border:0;background:#2e9e5b;color:#fff;font:inherit;font-weight:700;font-size:14px;cursor:pointer}
+body.call-mini #app{padding-top:calc(40px + env(safe-area-inset-top))}
+body.call-mini .top{top:calc(40px + env(safe-area-inset-top));padding-top:10px}
+body.call-mini .pdetail,body.call-mini .cam{top:calc(40px + env(safe-area-inset-top))}
+body.call-mini .pdetail .top{top:0}
 </style>
 </head>
 <body>
@@ -667,7 +693,7 @@ const isGuest = () => !!(profile && profile.is_guest);
 if (sb) {
   sb.auth.onAuthStateChange(event => {
     if (event === "SIGNED_OUT" && !quietSignOut) {
-      me = null; profile = null;
+      Call.stop(); me = null; profile = null;
       setTimeout(route, 0);
     }
   });
@@ -743,6 +769,7 @@ async function route() {
         if (jm && !showLogin) guestJoinPage(root, jm[1]); else loginPage(root);
       } else {
         if (!profile.is_admin && !pushSynced && (!profile.reg_status || profile.reg_status === "approved")) { pushSynced = true; syncPush(); }
+        if (!profile.is_admin && !isGuest() && (!profile.reg_status || profile.reg_status === "approved")) Call.listen(me.id);
         const hash = location.hash || "#/";
         let m;
         if (!profile.is_admin && profile.reg_status && profile.reg_status !== "approved") pendingPage(root);
@@ -1224,6 +1251,7 @@ async function lockSettingsCard() {
 }
 
 async function logout() {
+  Call.stop();
   try { await disablePush(); } catch (_) {}
   pushSynced = false; showLogin = false;
   saveLock(null);
@@ -1562,6 +1590,7 @@ async function friendsPage(root) {
     kids.push(el("div", { class: "sect" }, "フレンド"));
     kids.push(friends.length
       ? el("div", { class: "rows" }, friends.map(f => row(other(f),
+          el("button", { class: "btn sm callgo", type: "button", title: "通話", "aria-label": name(other(f)) + "さんに通話", onclick: () => Call.start(other(f), prof[other(f)]) }, "📞"),
           el("button", { class: "btn ghost sm", onclick: () => { if (confirm(`${name(other(f))} さんをフレンドから外しますか？`)) call(() => sb.rpc("remove_friendship", { p_user: other(f) }), "フレンドを解除しました"); } }, "解除"),
           el("button", { class: "btn danger sm", onclick: () => doBlock(other(f)) }, "ブロック"))))
       : el("p", { class: "note", style: "margin-top:4px" }, "まだフレンドがいません。上でIDを入れて申請しよう。"));
@@ -2622,6 +2651,352 @@ function openCamera(gid, onPosted) {
     if (rec && rec.state !== "inactive") rec.stop();
   }
 }
+
+// ====== 通話（音声だけ・フレンドと1対1） ======
+// 呼び出しの合図は call_signals テーブル経由。音声は2台のあいだで直接（無理なときは中継サーバー）
+const Call = (() => {
+  const DEV = Math.random().toString(36).slice(2, 10);   // この端末の目印
+  const RING_MS = 30000;
+  let uid = null, chan = null, pollT = null, cur = null, ice = null, ac = null, ringT = null, polling = false, missing = false;
+  const seen = new Set(), done = new Set(), iceBuf = new Map();
+
+  const notReady = e => /PGRST202|could not find|does not exist/i.test(String((e && e.code) || "") + " " + String((e && e.message) || ""));
+  async function send(to, id, kind, data) {
+    try { return await sb.rpc("call_send", { p_to: to, p_call: id, p_kind: kind, p_data: { ...(data || {}), dev: DEV } }); }
+    catch (error) { return { error }; }
+  }
+
+  function listen(id) {
+    if (uid === id) return;
+    stop();
+    uid = id;
+    try {
+      chan = sb.channel("call-" + id)
+        .on("postgres_changes", { event: "INSERT", schema: "public", table: "call_signals", filter: "to_user=eq." + id }, p => handle(p.new))
+        .subscribe(s => { if (s === "SUBSCRIBED") poll(); });
+    } catch (e) { console.error(e); }
+    poll().then(schedule);
+  }
+  function stop() {
+    if (cur) hangup();
+    if (chan) { try { sb.removeChannel(chan); } catch (_) {} chan = null; }
+    clearTimeout(pollT);
+    uid = null; ice = null; missing = false;
+    seen.clear(); done.clear(); iceBuf.clear();
+  }
+  // Realtimeが取りこぼしても届くように、ときどき自分でも見にいく
+  async function poll() {
+    if (!uid || polling || missing) return;
+    polling = true;
+    try {
+      const { data, error } = await sb.rpc("call_inbox");
+      if (error) { if (notReady(error)) missing = true; return; }
+      const rows = data || [];
+      rows.forEach(r => { if ((r.kind === "end" || r.kind === "taken") && !(cur && cur.id === r.call_id) && !(r.data && r.data.dev === DEV)) done.add(r.call_id); });
+      rows.forEach(handle);
+    } catch (_) {} finally { polling = false; }
+  }
+  function schedule() {
+    clearTimeout(pollT);
+    if (!uid || missing) return;
+    pollT = setTimeout(async () => { if (cur || !document.hidden) await poll(); schedule(); }, cur ? (cur.state === "active" ? 4000 : 1200) : 6000);
+  }
+
+  function handle(r) {
+    if (!uid || !r || r.to_user !== uid || seen.has(r.id)) return;
+    seen.add(r.id);
+    const d = r.data || {}, id = r.call_id;
+    if (r.kind === "taken") {   // 自分の別の端末が出た・断った
+      if (d.dev === DEV) return;
+      done.add(id);
+      if (cur && cur.id === id && cur.state === "incoming") finish("");
+      return;
+    }
+    if ((d.to && d.to !== DEV) || done.has(id)) return;
+    if (r.kind === "ice") {
+      if (cur && cur.id === id && cur.pc && cur.pc.remoteDescription && cur.peerDev === d.dev) addIce(cur, d.c);
+      else { if (!iceBuf.has(id)) iceBuf.set(id, []); iceBuf.get(id).push({ c: d.c, dev: d.dev }); }
+      return;
+    }
+    if (r.kind === "offer") { onOffer(r.from_user, id, d); return; }
+    if (!cur || cur.id !== id || r.from_user !== cur.peer) { if (r.kind === "end") done.add(id); return; }
+    if (r.kind === "ringing") cur.heard = true;
+    else if (r.kind === "answer") onAnswer(d);
+    else if (r.kind === "reject" || r.kind === "busy") {
+      if (cur.state !== "calling") return;
+      send(cur.peer, cur.id, "end");   // 相手の別の端末で鳴り続けないようにする
+      finish(r.kind === "busy" ? "相手は通話中です" : "相手は今出られないようです");
+    }
+    else if (r.kind === "end") {
+      if (cur.peerDev && d.dev !== cur.peerDev) return;
+      finish(cur.state === "incoming" ? "" : "通話が終わりました");
+    }
+  }
+
+  async function onOffer(from, id, d) {
+    if (cur) {
+      if (cur.id === id) return;
+      if (cur.peer === from && (cur.state === "starting" || cur.state === "calling")) {   // 同時にかけ合った
+        if (uid < from) return;          // こちらの呼び出しに相手が出る
+        const mine = cur; finish("");
+        if (mine.state === "calling") send(mine.peer, mine.id, "end");
+        await incoming(from, id, d); accept();
+        return;
+      }
+      done.add(id); send(from, id, "busy", { to: d.dev });
+      return;
+    }
+    incoming(from, id, d);
+  }
+  async function incoming(from, id, d) {
+    const c = cur = { id, peer: from, peerDev: d.dev, offer: d.sdp, state: "incoming", name: "フレンド" };
+    schedule();
+    try {
+      const { data } = await sb.from("profiles").select("user_id,display_name,avatar,avatar_color,avatar_photo").eq("user_id", from).maybeSingle();
+      if (data) { c.prof = data; c.name = data.display_name; }
+    } catch (_) {}
+    if (cur !== c) return;
+    send(from, id, "ringing", { to: d.dev });
+    banner(c); ring("in");
+    c.timer = setTimeout(() => { if (cur === c && c.state === "incoming") finish(""); }, RING_MS + 5000);
+  }
+
+  async function start(peer, prof) {
+    if (cur) { toast("通話中です"); return; }
+    if (!window.RTCPeerConnection || !(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) { toast("この端末では通話できません"); return; }
+    audioCtx();
+    const c = cur = { id: crypto.randomUUID(), peer, prof, name: (prof && prof.display_name) || "フレンド", state: "starting", out: true };
+    screen(c); schedule();
+    try {
+      if (!await mic(c) || !await makePc(c)) return;
+      const offer = await c.pc.createOffer();
+      if (cur !== c) return;
+      await c.pc.setLocalDescription(offer);
+      if (cur !== c) return;
+      c.state = "calling"; paint();
+      const { error } = await send(peer, c.id, "offer", { sdp: offer.sdp });
+      if (cur !== c) return;
+      if (error) {
+        finish(notReady(error) ? "通話はまだ準備中です（管理者に確認してください）" : /[ぁ-んァ-ヶ一-龥]/.test(error.message) ? error.message : "通話を始められませんでした");
+        return;
+      }
+      if (c.state !== "calling") return;
+      ring("out");
+      c.timer = setTimeout(() => {
+        if (cur !== c || c.state !== "calling") return;
+        send(peer, c.id, "end");
+        finish(c.heard ? "応答がありませんでした" : "応答がありません。相手がアプリを開いていないかもしれません");
+      }, RING_MS);
+    } catch (e) { console.error(e); if (cur === c) { hangup(); toast("通話を始められませんでした"); } }
+  }
+  async function accept() {
+    const c = cur;
+    if (!c || c.state !== "incoming") return;
+    c.state = "connecting";
+    clearTimeout(c.timer); ring(); unbanner(c); audioCtx();
+    if (window.__camClose) window.__camClose();
+    screen(c); schedule();
+    send(uid, c.id, "taken");
+    try {
+      if (!await mic(c) || !await makePc(c)) return;
+      await c.pc.setRemoteDescription({ type: "offer", sdp: c.offer });
+      if (cur !== c) return;
+      flushIce(c);
+      const ans = await c.pc.createAnswer();
+      await c.pc.setLocalDescription(ans);
+      if (cur !== c) return;
+      const { error } = await send(c.peer, c.id, "answer", { sdp: ans.sdp, to: c.peerDev });
+      if (error) throw error;
+      if (cur === c) waitConnect(c);
+    } catch (e) { console.error(e); if (cur === c) { hangup(); toast("通話に出られませんでした"); } }
+  }
+  async function onAnswer(d) {
+    const c = cur;
+    if (c.state !== "calling") return;
+    c.state = "connecting"; c.peerDev = d.dev;
+    clearTimeout(c.timer); ring(); paint();
+    try {
+      await c.pc.setRemoteDescription({ type: "answer", sdp: d.sdp });
+      if (cur !== c) return;
+      flushIce(c); waitConnect(c);
+    } catch (e) { console.error(e); if (cur === c) { hangup(); toast("つながりませんでした"); } }
+  }
+
+  async function mic(c) {
+    let s;
+    try { s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+    catch (e) {
+      console.error(e);
+      if (cur === c) {
+        if (!c.out) send(c.peer, c.id, "reject", { to: c.peerDev });
+        finish("マイクを使えませんでした。端末の設定でマイクを許可してください");
+      }
+      return false;
+    }
+    if (cur !== c) { s.getTracks().forEach(t => t.stop()); return false; }
+    c.stream = s;
+    return true;
+  }
+  async function makePc(c) {
+    if (!ice) { try { const { data, error } = await sb.rpc("call_ice"); if (!error) ice = data || []; } catch (_) {} }
+    if (cur !== c) return false;
+    const stun = { urls: "stun:stun.l.google.com:19302" };
+    let pc;
+    try { pc = new RTCPeerConnection({ iceServers: [stun, ...(ice || [])] }); }
+    catch (e) { console.error(e); pc = new RTCPeerConnection({ iceServers: [stun] }); }   // 中継の設定が間違っていても通話は試す
+    c.pc = pc;
+    c.stream.getTracks().forEach(t => pc.addTrack(t, c.stream));
+    pc.onicecandidate = e => { if (e.candidate && cur === c) send(c.peer, c.id, "ice", { c: e.candidate.toJSON(), to: c.peerDev }); };
+    pc.ontrack = e => {
+      if (!c.audio) { c.audio = el("audio", { autoplay: true, playsinline: true }); document.body.append(c.audio); }
+      c.audio.srcObject = e.streams[0];
+      c.audio.play().catch(() => {});
+    };
+    pc.onconnectionstatechange = () => {
+      if (cur !== c) return;
+      const s = pc.connectionState;
+      if (s === "connected") {
+        clearTimeout(c.timer); clearTimeout(c.lost); c.lost = null;
+        if (!c.since) { c.since = Date.now(); c.tickT = setInterval(paint, 1000); }
+        c.state = "active"; ring(); paint(); schedule();
+      } else if (s === "disconnected") {
+        if (!c.lost) c.lost = setTimeout(() => { if (cur === c) { hangup(); toast("通話が切れました"); } }, 12000);
+        paint();
+      } else if (s === "failed") {
+        hangup(); toast(c.since ? "通話が切れました" : "つながりませんでした。回線の組み合わせが原因のことがあります");
+      }
+    };
+    return true;
+  }
+  function addIce(c, cand) { c.pc.addIceCandidate(cand).catch(e => console.error(e)); }
+  function flushIce(c) {
+    (iceBuf.get(c.id) || []).filter(x => x.dev === c.peerDev).forEach(x => addIce(c, x.c));
+    iceBuf.delete(c.id);
+  }
+  function waitConnect(c) {
+    if (c.since) return;
+    c.timer = setTimeout(() => { if (cur === c && !c.since) { hangup(); toast("つながりませんでした。回線の組み合わせが原因のことがあります"); } }, 25000);
+  }
+
+  function hangup() {
+    const c = cur;
+    if (!c) return;
+    if (c.state === "incoming") { send(c.peer, c.id, "reject", { to: c.peerDev }); send(uid, c.id, "taken"); }
+    else if (c.state !== "starting") send(c.peer, c.id, "end", c.peerDev ? { to: c.peerDev } : {});
+    finish("");
+  }
+  function finish(msg) {
+    const c = cur;
+    if (!c) return;
+    cur = null; done.add(c.id); iceBuf.delete(c.id);
+    clearTimeout(c.timer); clearTimeout(c.lost); clearInterval(c.tickT); ring();
+    if (c.pc) { c.pc.onconnectionstatechange = c.pc.onicecandidate = c.pc.ontrack = null; try { c.pc.close(); } catch (_) {} }
+    if (c.stream) c.stream.getTracks().forEach(t => t.stop());
+    if (c.audio) { c.audio.srcObject = null; c.audio.remove(); }
+    unbanner(c);
+    if (c.view) c.view.remove();
+    if (c.bar) c.bar.remove();
+    document.body.classList.remove("call-mini");
+    if (c.wake) c.wake.release().catch(() => {});
+    if (msg) toast(msg);
+    schedule();
+  }
+
+  // ---- 画面 ----
+  const who = c => c.prof || { display_name: c.name };
+  function banner(c) {
+    c.banner = el("div", { class: "callin", role: "alertdialog" },
+      avatarEl(who(c), "lg"),
+      el("div", { class: "callin-t" }, el("b", {}, c.name), el("span", {}, "さんから通話")),
+      el("button", { class: "btn danger", type: "button", onclick: hangup }, "拒否"),
+      el("button", { class: "btn callok", type: "button", onclick: accept }, "出る"));
+    document.body.append(c.banner);
+  }
+  function unbanner(c) { if (c.banner) { c.banner.remove(); c.banner = null; } }
+  function screen(c) {
+    c.status = el("div", { class: "callst" });
+    c.muteBtn = el("button", { type: "button", class: "callbtn", onclick: mute }, "ミュート");
+    c.view = el("div", { class: "callview" },
+      el("button", { type: "button", class: "callmin", onclick: minimize }, "⌄ 小さくする"),
+      avatarEl(who(c), "xl"), el("div", { class: "callname" }, c.name), c.status,
+      el("div", { class: "callops" }, c.muteBtn, el("button", { type: "button", class: "callbtn end", onclick: hangup }, "終了")));
+    document.body.append(c.view);
+    paint(); keepAwake(c);
+  }
+  function statusText(c) {
+    if (c.state === "starting") return "準備中…";
+    if (c.state === "calling") return "呼び出し中…";
+    if (c.state === "connecting") return "接続中…";
+    if (c.lost) return "再接続中…";
+    const s = Math.floor((Date.now() - c.since) / 1000);
+    return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+  }
+  function paint() {
+    const c = cur;
+    if (!c || !c.status) return;
+    c.status.textContent = statusText(c);
+    if (c.bar) c.bar.textContent = `📞 ${c.name}さんと通話中　${statusText(c)}`;
+  }
+  function mute() {
+    const c = cur, t = c && c.stream && c.stream.getAudioTracks()[0];
+    if (!t) return;
+    t.enabled = !t.enabled;
+    c.muteBtn.classList.toggle("on", !t.enabled);
+    c.muteBtn.textContent = t.enabled ? "ミュート" : "ミュート中";
+  }
+  function minimize() {
+    const c = cur;
+    if (!c || !c.view || c.view.hidden) return;
+    c.view.hidden = true;
+    c.bar = el("button", { type: "button", class: "callbar", onclick: restore });
+    document.body.append(c.bar);
+    document.body.classList.add("call-mini");
+    paint();
+  }
+  function restore() {
+    const c = cur;
+    if (!c || !c.view) return;
+    c.view.hidden = false;
+    if (c.bar) { c.bar.remove(); c.bar = null; }
+    document.body.classList.remove("call-mini");
+  }
+  async function keepAwake(c) {
+    try { const w = await navigator.wakeLock.request("screen"); if (cur === c) c.wake = w; else w.release(); } catch (_) {}
+  }
+
+  // ---- 呼び出し音 ----
+  function audioCtx() {
+    try { ac = ac || new (window.AudioContext || window.webkitAudioContext)(); if (ac.state === "suspended") ac.resume(); } catch (_) {}
+    return ac;
+  }
+  function ring(kind) {
+    clearInterval(ringT);
+    try { if (navigator.vibrate) navigator.vibrate(0); } catch (_) {}
+    if (!kind) return;
+    const incomingSound = kind === "in";
+    const beep = () => {
+      const a = audioCtx();
+      if (a && a.state === "running") (incomingSound ? [[0, 880], [.22, 1175], [.44, 880]] : [[0, 440]]).forEach(([at, f]) => {
+        const o = a.createOscillator(), g = a.createGain(), t = a.currentTime + at, len = incomingSound ? .2 : .8;
+        o.frequency.value = f;
+        g.gain.setValueAtTime(.0001, t);
+        g.gain.exponentialRampToValueAtTime(incomingSound ? .25 : .07, t + .02);
+        g.gain.exponentialRampToValueAtTime(.0001, t + len);
+        o.connect(g).connect(a.destination); o.start(t); o.stop(t + len + .05);
+      });
+      if (incomingSound) { try { if (navigator.vibrate) navigator.vibrate([300, 150, 300]); } catch (_) {} }
+    };
+    beep();
+    ringT = setInterval(beep, incomingSound ? 1800 : 3000);
+  }
+
+  document.addEventListener("pointerdown", () => { if (uid) audioCtx(); }, { capture: true, passive: true });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && uid) { poll(); if (cur && cur.view) keepAwake(cur); } });
+  window.addEventListener("hashchange", minimize);
+  window.addEventListener("pagehide", () => { if (cur && cur.state !== "incoming") hangup(); });
+
+  return { listen, stop, start };
+})();
 
 // ====== 起動 ======
 if ("serviceWorker" in navigator && !NATIVE) {
