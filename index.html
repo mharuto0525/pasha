@@ -325,6 +325,25 @@ body{transition:background-color .4s var(--ease),color .4s var(--ease)}
 @keyframes pop{0%{transform:scale(1)}35%{transform:scale(1.5)}100%{transform:scale(1)}}
 .bigheart{position:absolute;left:50%;top:50%;font-size:96px;line-height:1;pointer-events:none;animation:bigHeart .9s var(--ease) forwards;filter:drop-shadow(0 4px 12px rgba(0,0,0,.3))}
 @keyframes bigHeart{0%{opacity:0;transform:translate(-50%,-50%) scale(.3)}25%{opacity:1;transform:translate(-50%,-50%) scale(1.25)}50%{opacity:1;transform:translate(-50%,-55%) scale(1)}100%{opacity:0;transform:translate(-50%,-110%) scale(1)}}
+/* 下のバーの丸い背景 */
+html[data-ui=new] .navbar{touch-action:none;user-select:none;-webkit-user-select:none}
+.navbar .nind{position:absolute;left:0;top:6px;height:56px;border-radius:28px;background:var(--accent);opacity:.15;pointer-events:none;transition:translate .5s var(--spring),width .35s var(--ease),scale .2s,opacity .2s}
+.navbar a,.navbar button{position:relative;-webkit-user-drag:none;-webkit-touch-callout:none;transition:color .2s}
+.navbar.dragging .nind{transition:scale .2s;scale:1.12;opacity:.24}
+.navbar.dragging a.on{color:var(--ink)}
+.navbar.dragging a.hot{color:var(--accent)}
+/* 画面の切り替え */
+.tab-right{animation:tabR .45s var(--ease) backwards}
+.tab-left{animation:tabL .45s var(--ease) backwards}
+@keyframes tabR{from{opacity:0;transform:translateX(64px)}to{opacity:1;transform:none}}
+@keyframes tabL{from{opacity:0;transform:translateX(-64px)}to{opacity:1;transform:none}}
+/* 写真の現像 */
+html[data-ui=new] .ptile .media img{filter:brightness(1.7) saturate(.15) sepia(.35) blur(3px);transition:opacity .5s ease,filter 1.4s ease}
+html[data-ui=new] .ptile .media img.ld{filter:none}
+.hero .hph.dev{animation:develop 1.4s ease both}
+@keyframes develop{from{opacity:0;filter:brightness(1.7) saturate(.15) sepia(.35) blur(3px)}to{opacity:1;filter:none}}
+/* 押した感触はJSで付けるので、前の縮み方は止める */
+html[data-ui=new]:not([data-anim=off]) :is(.btn,.gcard,.rowi,.pact button,.top .icon,.pad button):active{transform:none}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 [data-anim=off] *,[data-anim=off] *::before,[data-anim=off] *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
 
@@ -356,7 +375,6 @@ html[data-ui=new] .pgrid{display:flex;gap:14px;align-items:flex-start}
 html[data-ui=new] .pgrid .pcol{flex:1;min-width:0;display:flex;flex-direction:column;gap:16px}
 html[data-ui=new] .pgrid .pcol+.pcol{margin-top:28px}
 .ptile{display:block;width:100%;padding:8px 8px 0;border:0;text-align:left;cursor:pointer;color:#4a4038;border-radius:6px;box-shadow:0 6px 18px rgba(90,60,30,.16),0 1px 3px rgba(90,60,30,.12);transition:transform .4s var(--spring)}
-.ptile:active{transform:scale(.95)!important;transition-duration:.1s}
 .ptile .media{aspect-ratio:1/1;border-radius:3px}
 .ptile .media video{pointer-events:none}
 .ptile .vplay{position:absolute;right:8px;bottom:8px;width:28px;height:28px;border-radius:14px;background:rgba(0,0,0,.5);color:#fff;display:flex;align-items:center;justify-content:center}
@@ -652,7 +670,7 @@ function navIcon(name, size) {
   return s;
 }
 function navBar(active) {
-  const item = (key, href, label) => el("a", { href, class: active === key ? "on" : "" }, navIcon(key), el("span", {}, label));
+  const item = (key, href, label) => el("a", { href, "data-tab": key, draggable: "false", class: active === key ? "on" : "" }, navIcon(key), el("span", {}, label));
   return el("nav", { class: "navbar" },
     item("home", "#/", "ホーム"),
     ...(isGuest() ? [] : [item("friends", "#/friends", "フレンド")]),
@@ -743,9 +761,67 @@ function syncNav() {
   const act = (hh === "#/" || hh === "#") ? "home" : hh === "#/friends" ? "friends" : hh === "#/archive" ? "archive" : hh === "#/notifications" ? "none" : null;
   const ok = me && profile && !profile.is_admin && isNewUi() && !(profile.reg_status && profile.reg_status !== "approved");
   if (!ok || !act || (isGuest() && act === "friends")) { if (nv.firstChild) nv.replaceChildren(); delete nv.dataset.k; return; }
-  const key = act + (isGuest() ? "g" : "");
-  if (nv.dataset.k !== key) { nv.dataset.k = key; nv.replaceChildren(navBar(act)); }
+  const key = isGuest() ? "g" : "u";
+  if (nv.dataset.k !== key || !nv.firstChild) { nv.dataset.k = key; nv.replaceChildren(navBar(act)); slideNav(nv.firstChild); }
+  const bar = nv.firstChild;
+  bar.querySelectorAll("a").forEach(a => a.classList.toggle("on", a.dataset.tab === act));
+  bar.moveInd(true);
 }
+// 丸い背景。指でなぞるとついてきて、離した場所の画面に移る
+function slideNav(bar) {
+  const ind = el("i", { class: "nind", "aria-hidden": "true" });
+  bar.prepend(ind);
+  const tabs = () => [...bar.querySelectorAll("a")];
+  let at = null, drag = null, swallow = false;
+  const place = (x, w) => { ind.style.width = w + "px"; ind.style.translate = x + "px 0"; };
+  const stretch = () => { if (!animOff() && ind.animate) ind.animate([{ scale: "1 1" }, { scale: "1.22 .88", offset: .4 }, { scale: "1 1" }], { duration: 420, easing: "ease-out" }); };
+  bar.moveInd = slide => {
+    if (drag && drag.moved) return;
+    const a = tabs().find(x => x.classList.contains("on"));
+    if (!a || !a.offsetWidth) { ind.style.opacity = "0"; at = null; return; }
+    const jump = at === null || !slide;
+    if (jump) ind.style.transition = "none";
+    place(a.offsetLeft, a.offsetWidth); ind.style.opacity = "";
+    if (jump) { ind.offsetWidth; ind.style.transition = ""; } else if (at !== a.dataset.tab) stretch();
+    at = a.dataset.tab;
+  };
+  const nearest = x => tabs().reduce((b, a) => Math.abs(a.offsetLeft + a.offsetWidth / 2 - x) < Math.abs(b.offsetLeft + b.offsetWidth / 2 - x) ? a : b);
+  const local = e => e.clientX - bar.getBoundingClientRect().left;
+  bar.addEventListener("pointerdown", e => {
+    if (e.target.closest(".make")) return;
+    drag = { id: e.pointerId, start: e.clientX, moved: false, hot: null };
+    swallow = false;
+  });
+  bar.addEventListener("pointermove", e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag.moved) {
+      if (Math.abs(e.clientX - drag.start) < 8) return;
+      drag.moved = true; bar.classList.add("dragging");
+      try { bar.setPointerCapture(e.pointerId); } catch (_) {}
+    }
+    const all = tabs(), first = all[0], last = all[all.length - 1], x = local(e), w = nearest(x).offsetWidth;
+    at = at || "drag"; ind.style.opacity = "";
+    place(Math.min(Math.max(x - w / 2, first.offsetLeft), last.offsetLeft + last.offsetWidth - w), w);
+    const hot = nearest(x);
+    if (hot !== drag.hot) { drag.hot = hot; all.forEach(a => a.classList.toggle("hot", a === hot)); try { if (navigator.vibrate) navigator.vibrate(8); } catch (_) {} }
+  });
+  const end = (e, go) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag; drag = null;
+    if (!d.moved) return;
+    bar.classList.remove("dragging"); tabs().forEach(a => a.classList.remove("hot"));
+    swallow = true; setTimeout(() => { swallow = false; }, 350);
+    const a = go && d.hot;
+    if (a) { tabs().forEach(x => x.classList.toggle("on", x === a)); at = "drag"; }
+    bar.moveInd(true);
+    if (a && a.getAttribute("href") !== (location.hash || "#/")) location.hash = a.getAttribute("href");
+  };
+  bar.addEventListener("pointerup", e => end(e, true));
+  bar.addEventListener("pointercancel", e => end(e, false));
+  bar.addEventListener("click", e => { if (swallow) { e.preventDefault(); e.stopPropagation(); } }, true);
+  bar.addEventListener("dragstart", e => e.preventDefault());
+}
+function animOff() { return document.documentElement.dataset.anim === "off" || !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches); }
 
 async function route() {
   document.body.style.overflow = ""; document.querySelectorAll(".pdetail").forEach(x => x.remove());
@@ -796,7 +872,12 @@ async function route() {
     const h = location.hash || "#/";
     const depth = h === "#/" || h === "#" ? 0 : 1;
     if (lastHash === null) root.classList.add("pg-fade");
-    else if (h !== lastHash) root.classList.add(depth < lastDepth ? "pg-back" : "pg-in");
+    else if (h !== lastHash) {
+      const order = x => ["#/", "#/friends", "#/archive"].indexOf(x === "#" ? "#/" : x);
+      const from = order(lastHash), to = order(h);
+      if (isNewUi() && from >= 0 && to >= 0) root.classList.add(to < from ? "tab-left" : "tab-right");
+      else root.classList.add(depth < lastDepth ? "pg-back" : "pg-in");
+    }
     lastHash = h; lastDepth = depth;
   }
   $("#app").replaceChildren(root);
@@ -1672,7 +1753,7 @@ async function homePage(root) {
       if (!ps || !ps.length) return;
       const { data: us } = await sb.storage.from("media").createSignedUrls(ps.map(x => x.media_path), 3600);
       const um = {}; (us || []).forEach(x => { if (x.path && x.signedUrl) um[x.path] = x.signedUrl; });
-      const imgs = ps.filter(x => um[x.media_path]).map(x => el("img", { class: "hph", src: um[x.media_path], alt: "" }));
+      const imgs = ps.filter(x => um[x.media_path]).map(x => el("img", { class: "hph", src: um[x.media_path], alt: "", onload: e => e.target.classList.add("dev") }));
       if (!imgs.length) return;
       heroEl.href = "#/g/" + ps[0].group_id;
       heroEl.replaceChildren(...imgs, el("div", { class: "hcap" }, (nm[ps[0].group_id] || "グループ") + " の新着"));
@@ -2997,6 +3078,32 @@ const Call = (() => {
 
   return { listen, stop, start };
 })();
+
+// ====== 押した感触（少し沈んで、ぽよんと戻る。新しい見た目だけ） ======
+(() => {
+  const SEL = ".btn,.gcard,.ptile,.hero,.navbar .make,.top .icon,.top .me,.pact button,.callbtn";
+  let t = null, timer = null, down = null;
+  const release = bounce => {
+    clearTimeout(timer);
+    if (!t) return;
+    const n = t; t = null;
+    const from = down ? .93 : 1;
+    if (down) { down.cancel(); down = null; }
+    if (bounce) n.animate([{ scale: from === 1 ? ".95" : String(from) }, { scale: "1.035", offset: .45 }, { scale: ".99", offset: .72 }, { scale: "1" }], { duration: 420, easing: "ease-out" });
+  };
+  document.addEventListener("pointerdown", e => {
+    release(false);
+    if (!isNewUi() || animOff()) return;
+    const n = e.target.closest && e.target.closest(SEL);
+    if (!n || n.disabled || !n.animate) return;
+    t = n;
+    // スクロールしようとしただけのときに沈まないよう、少し待つ
+    timer = setTimeout(() => { if (t === n) down = n.animate([{ scale: "1" }, { scale: ".93" }], { duration: 90, fill: "forwards", easing: "ease-out" }); }, 60);
+  }, { passive: true });
+  document.addEventListener("pointerup", () => release(true), { passive: true });
+  document.addEventListener("pointercancel", () => release(false), { passive: true });
+})();
+window.addEventListener("resize", () => { const b = document.querySelector("#nav .navbar"); if (b && b.moveInd) b.moveInd(false); });
 
 // ====== 起動 ======
 if ("serviceWorker" in navigator && !NATIVE) {
